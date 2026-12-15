@@ -1,2 +1,144 @@
 # vmware-vcenter-mcp
-An MCP server for VMware vCenter to be used in a lab environment.
+
+An [MCP](https://modelcontextprotocol.io) server that lets an AI agent read and manage a VMware
+vCenter (vSphere 8.0.3) environment. It uses [pyVmomi](https://github.com/vmware/pyvmomi) for most
+of the vSphere API, and the vSphere REST API only where pyVmomi can't help (tags, content libraries).
+
+It is built for homelabs first. Best practices are recommended in the logs and in this README, but
+never enforced.
+
+> **Status: early development.** Step 1 (foundation) is in place. Inventory, read and write tools
+> are coming next. See [Roadmap](#roadmap).
+
+## Safety model
+
+| Mode | What the agent can do |
+| --- | --- |
+| `read-only` (default) | Only tools that never change vCenter are exposed. Write tools don't exist for the agent. |
+| `read-write` | Write tools are exposed too. **Destructive** tools (delete, power off, revert) refuse to run unless called with `confirm=true`, and return a description of what they would do instead. |
+
+Start in read-only mode while you get to know the agent, then switch with `VCENTER_MCP_MODE=read-write`.
+
+Every tool also carries MCP annotations (`readOnlyHint`, `destructiveHint`), so clients that support
+them can ask you before running a risky call.
+
+## Install
+
+Requires Python 3.12 or newer (tested on 3.12 to 3.14).
+
+```bash
+# with uv (recommended)
+uv tool install git+https://github.com/eric-lambert/vmware-vcenter-mcp
+
+# or with pip
+pip install git+https://github.com/eric-lambert/vmware-vcenter-mcp
+```
+
+## Configure
+
+All settings come from environment variables.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VCENTER_HOST` | (required) | vCenter host name or IP |
+| `VCENTER_USER` | (required) | e.g. `svc-mcp@vsphere.local` |
+| `VCENTER_PASSWORD` | (required) | password for that user |
+| `VCENTER_PORT` | `443` | HTTPS port |
+| `VCENTER_VERIFY_SSL` | `true` | `false` accepts any certificate (lab shortcut, logs a warning) |
+| `VCENTER_CA_BUNDLE` | (none) | path to a PEM file with your vCenter root CA |
+| `VCENTER_MCP_MODE` | `read-only` | `read-only` or `read-write` |
+| `VCENTER_TIMEOUT` | `60` | seconds before a vCenter call times out |
+
+### Recommended practices (not enforced)
+
+* **Use a dedicated service account** with a custom role that has only the privileges you want the
+  agent to have, rather than `administrator@vsphere.local`. A read-only vCenter role plus
+  `VCENTER_MCP_MODE=read-only` gives you two layers of protection.
+* **Keep certificate checks on.** Download your vCenter root CA from
+  `https://<vcenter>/certs/download.zip`, unzip it, and point `VCENTER_CA_BUNDLE` at the `.0`/`.crt`
+  file (as PEM). `VCENTER_VERIFY_SSL=false` works, but lets anyone on the network path capture your
+  credentials.
+* **Don't put the password in a file you commit.** Your MCP client's config usually lives outside
+  any repo; keep it that way.
+
+## Use with an MCP client (stdio)
+
+Most clients (Claude Desktop, Claude Code, and others) start the server for you. Example config:
+
+```json
+{
+  "mcpServers": {
+    "vcenter": {
+      "command": "vmware-vcenter-mcp",
+      "env": {
+        "VCENTER_HOST": "vcenter.lab.local",
+        "VCENTER_USER": "svc-mcp@vsphere.local",
+        "VCENTER_PASSWORD": "change-me",
+        "VCENTER_CA_BUNDLE": "/path/to/vcenter-root-ca.pem",
+        "VCENTER_MCP_MODE": "read-only"
+      }
+    }
+  }
+}
+```
+
+With Claude Code: `claude mcp add vcenter -e VCENTER_HOST=... -e VCENTER_USER=... -e VCENTER_PASSWORD=... -- vmware-vcenter-mcp`
+
+## Run over HTTP
+
+```bash
+vmware-vcenter-mcp --transport streamable-http --host 127.0.0.1 --port 8000
+```
+
+HTTP authentication isn't built yet (roadmap step 4), so keep it bound to localhost or a trusted
+network for now.
+
+## Tools
+
+| Tool | Access | What it does |
+| --- | --- | --- |
+| `get_vcenter_info` | read | vCenter version/build, logged-in user, and the server's mode |
+| `list_tag_categories` | read | tag categories (REST API) |
+
+## Development
+
+```bash
+uv sync
+uv run pytest            # unit tests; vcsim tests are skipped unless vcsim is available
+uv run ruff check .
+```
+
+Integration tests run against [vcsim](https://github.com/vmware/govmomi/tree/main/vcsim), the
+vCenter simulator from govmomi, so they never touch a real vCenter. Download `vcsim` from the
+[govmomi releases](https://github.com/vmware/govmomi/releases), put it on your `PATH` (or set
+`VCSIM_BIN`), and run `uv run pytest`.
+
+### Adding a tool
+
+Tools live in `src/vmware_vcenter_mcp/tools/`, one module per vSphere area. Register each with an
+access level:
+
+```python
+@tool(Access.DESTRUCTIVE, title="Delete VM")
+def delete_vm(vm: str, confirm: bool = False) -> dict:
+    """Delete a VM and its disks."""
+    target = find_vm(vm)
+    require_confirmation(confirm, f"permanently delete VM {target.name} and its disks")
+    ...
+```
+
+Destructive tools must take `confirm: bool = False` (registration fails otherwise) and call
+`require_confirmation` before changing anything.
+
+## Roadmap
+
+1. **Foundation**: packaging, connection layer, read-only mode and confirmations, stdio, vcsim tests. *(done)*
+2. **Read tools**: inventory (datacenters, clusters, hosts, VMs, datastores, port groups), VM and
+   host details, tasks, events, alarms, performance, tags.
+3. **Write tools**: power, snapshots, clone/deploy from template, reconfigure, vMotion, maintenance
+   mode, standard-switch port groups, tag assignment.
+4. **Publish**: HTTP with token auth, systemd unit and Dockerfile, PyPI release.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE). Not affiliated with or endorsed by VMware or Broadcom.
