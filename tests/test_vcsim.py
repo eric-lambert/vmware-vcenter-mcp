@@ -37,3 +37,15 @@ async def test_bad_password_is_clear(vcsim):
         r = await c.call_tool("get_vcenter_info", {})
     assert r.is_error
     assert "rejected the login" in r.content[0].text
+
+
+async def test_self_test_runs_every_read_tool(vcsim, capsys):
+    from vmware_vcenter_mcp.selftest import run_self_test
+
+    code = await run_self_test(Settings.from_env({**vcsim, "VCENTER_MCP_MODE": "read-write"}))
+    out = capsys.readouterr().out
+    failed = [line for line in out.splitlines() if line.startswith("FAIL")]
+    # vcsim has no /api REST, so only the tag tools may fail here.
+    assert all("tag" in line for line in failed), failed
+    assert code == (1 if failed else 0)
+    assert "PASS  get_vm(" in out and "PASS  get_host_networking(" in out

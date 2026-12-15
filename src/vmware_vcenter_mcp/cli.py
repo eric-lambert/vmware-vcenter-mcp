@@ -25,6 +25,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="127.0.0.1", help="HTTP bind address (streamable-http only)")
     parser.add_argument("--port", type=int, default=8000, help="HTTP port (streamable-http only)")
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="run every read tool once against your vCenter (always read-only) and print the results",
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = parser.parse_args(argv)
 
@@ -38,6 +43,13 @@ def main(argv: list[str] | None = None) -> None:
     except ConfigError as exc:
         print(f"vmware-vcenter-mcp: {exc}", file=sys.stderr)
         sys.exit(2)
+
+    if args.self_test:
+        import anyio
+
+        from .selftest import run_self_test
+
+        sys.exit(anyio.run(run_self_test, settings))
 
     server, _, _ = build_server(settings)
     if args.transport == "stdio":

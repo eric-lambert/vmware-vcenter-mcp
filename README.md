@@ -60,6 +60,16 @@ All settings come from environment variables.
 * **Don't put the password in a file you commit.** Your MCP client's config usually lives outside
   any repo; keep it that way.
 
+## Check your setup
+
+```bash
+VCENTER_HOST=vcenter.lab.local VCENTER_USER=svc-mcp@vsphere.local VCENTER_PASSWORD=... \
+  vmware-vcenter-mcp --self-test
+```
+
+This runs every read tool once against your vCenter, always in read-only mode, and prints one
+PASS/FAIL line per tool.
+
 ## Use with an MCP client (stdio)
 
 Most clients (Claude Desktop, Claude Code, and others) start the server for you. Example config:
