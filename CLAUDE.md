@@ -17,3 +17,7 @@
   makes pyVmomi fail on those, and targeted paths are faster anyway.
 - Tools return a dict (wrap lists in a named key): a bare list becomes one MCP content item per element,
   and an empty list becomes no content at all.
+- Write tools start a vCenter task and return `wait_for_task(vc, task)` (tasks.py), which gives up after
+  VCENTER_TASK_TIMEOUT and hands back the task ID for `get_task`.
+- Known vcsim gaps (tests allow for them): no `UpdatePortGroup`; refuses the same standard port group name
+  on a second host (real ESXi allows it); task `entityName` is the moid.

@@ -6,6 +6,7 @@ import socket
 import subprocess
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 
 import pytest
 
@@ -25,9 +26,8 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-@pytest.fixture(scope="session")
-def vcsim() -> Iterator[dict[str, str]]:
-    """Start the govmomi vCenter simulator and yield VCENTER_* settings pointing at it."""
+@contextmanager
+def _run_vcsim() -> Iterator[dict[str, str]]:
     binary = os.environ.get("VCSIM_BIN") or shutil.which("vcsim")
     if not binary:
         pytest.skip("vcsim not found (set VCSIM_BIN or put vcsim on PATH)")
@@ -58,3 +58,17 @@ def vcsim() -> Iterator[dict[str, str]]:
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+@pytest.fixture(scope="session")
+def vcsim() -> Iterator[dict[str, str]]:
+    """A vCenter simulator shared by read-only tests. Don't change anything in it."""
+    with _run_vcsim() as env:
+        yield env
+
+
+@pytest.fixture
+def fresh_vcsim() -> Iterator[dict[str, str]]:
+    """A new vCenter simulator for one test, which may change anything in it."""
+    with _run_vcsim() as env:
+        yield env

@@ -61,7 +61,8 @@ def register(tool: ToolRegistrar, vc: VCenter) -> None:
             host: host name or ID.
         """
         obj = find(vc, "host", host)
-        net = obj.config.network if obj.config else None
+        # The network system's live view; host.config.network can lag behind recent changes.
+        net = obj.configManager.networkSystem.networkInfo
         if net is None:
             return {"host": obj.name, "vswitches": [], "portgroups": [], "physical_nics": [], "vmkernel": []}
         pnic_names = {p.key: p.device for p in net.pnic or []}
