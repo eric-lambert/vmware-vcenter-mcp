@@ -11,3 +11,9 @@
 - Homelab focus: recommend best practices in docs/log warnings, never block on them.
 - Tests: `uv run pytest`. vcsim tests need `VCSIM_BIN`. vcsim has no `/api` REST, so REST code is
   tested with `httpx.MockTransport` (see tests/test_rest.py).
+- Find objects with `inventory.find(vc, type, name_or_moid)`. List many with `inventory.collect()` (one
+  property-collector call). For one object, read specific paths with `inventory.fetch()` instead of
+  whole properties like `vm.runtime`/`vm.summary`: vcsim sends an empty FaultToleranceState enum that
+  makes pyVmomi fail on those, and targeted paths are faster anyway.
+- Tools return a dict (wrap lists in a named key): a bare list becomes one MCP content item per element,
+  and an empty list becomes no content at all.

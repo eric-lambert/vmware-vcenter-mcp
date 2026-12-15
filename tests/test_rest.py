@@ -1,5 +1,8 @@
 """The REST half of the connection layer, against a mocked vCenter /api."""
 
+import json
+from unittest import mock
+
 import httpx
 import pytest
 from mcp import Client
@@ -30,6 +33,11 @@ class FakeVCenterApi:
                 "associable_types": ["VirtualMachine"],
             }
         }
+        self.tags = {
+            "tag-1": {"id": "tag-1", "name": "prod", "category_id": "cat-1", "description": ""},
+            "tag-2": {"id": "tag-2", "name": "lab", "category_id": "cat-1", "description": "Lab"},
+        }
+        self.attached = {"vm-42": ["tag-1"]}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/session" and request.method == "POST":
@@ -40,6 +48,21 @@ class FakeVCenterApi:
             return httpx.Response(201, json=self.valid_token)
         if request.headers.get("vmware-api-session-id") != self.valid_token:
             return httpx.Response(401, json={"error_type": "UNAUTHENTICATED"})
+        path = request.url.path
+        action = request.url.params.get("action")
+        if path == "/api/cis/tagging/tag":
+            return httpx.Response(200, json=list(self.tags))
+        if path.startswith("/api/cis/tagging/tag/"):
+            return httpx.Response(200, json=self.tags[path.rsplit("/", 1)[1]])
+        if path == "/api/cis/tagging/tag-association" and action == "list-attached-tags":
+            obj = json.loads(request.content)["object_id"]
+            assert obj["type"] == "VirtualMachine"
+            return httpx.Response(200, json=self.attached.get(obj["id"], []))
+        if path.startswith("/api/cis/tagging/tag-association/") and action == "list-attached-objects":
+            tag = path.rsplit("/", 1)[1]
+            return httpx.Response(
+                200, json=[{"id": o, "type": "VirtualMachine"} for o, t in self.attached.items() if tag in t]
+            )
         if request.url.path == "/api/cis/tagging/category":
             return httpx.Response(200, json=list(self.categories))
         if request.url.path.startswith("/api/cis/tagging/category/"):
@@ -92,5 +115,39 @@ async def test_list_tag_categories_tool():
     async with Client(server) as c:
         r = await c.call_tool("list_tag_categories", {})
     assert not r.is_error, r.content
-    assert '"name": "env"' in r.content[0].text
+    assert json.loads(r.content[0].text)["categories"][0]["name"] == "env"
     assert "VirtualMachine" in r.content[0].text
+
+
+async def test_list_tags_filtered_by_category():
+    vc = make_vc(FakeVCenterApi())
+    server, _, _ = build_server(vc.settings, vc)
+    async with Client(server) as c:
+        r = await c.call_tool("list_tags", {"category": "env"})
+        assert not r.is_error, r.content
+        data = json.loads(r.content[0].text)
+        assert [t["name"] for t in data["tags"]] == ["lab", "prod"]
+        assert {t["category"] for t in data["tags"]} == {"env"}
+        r = await c.call_tool("list_tags", {"category": "nope"})
+        assert r.is_error and "No tag category" in r.content[0].text
+
+
+async def test_object_tags_and_tagged_objects():
+    vc = make_vc(FakeVCenterApi())
+    server, _, _ = build_server(vc.settings, vc)
+    fake_vm = mock.Mock(_moId="vm-42")
+    fake_vm.name = "web01"
+    with (
+        mock.patch("vmware_vcenter_mcp.tools.tags.find", return_value=fake_vm),
+        mock.patch("vmware_vcenter_mcp.tools.tags.VIM_TYPES", {"vm": lambda moid, stub: fake_vm}),
+        mock.patch.object(type(vc), "si", new_callable=mock.PropertyMock),
+    ):
+        async with Client(server) as c:
+            r = await c.call_tool("get_object_tags", {"object_type": "vm", "name": "web01"})
+            assert not r.is_error, r.content
+            data = json.loads(r.content[0].text)
+            assert data["object"] == "web01" and [t["name"] for t in data["tags"]] == ["prod"]
+            r = await c.call_tool("list_tagged_objects", {"tag": "prod"})
+            assert not r.is_error, r.content
+            data = json.loads(r.content[0].text)
+            assert data["objects"] == [{"type": "vm", "id": "vm-42", "name": "web01"}]
