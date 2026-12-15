@@ -7,7 +7,7 @@ of the vSphere API, and the vSphere REST API only where pyVmomi can't help (tags
 It is built for homelabs first. Best practices are recommended in the logs and in this README, but
 never enforced.
 
-> **Status: early development.** Read and write tools are in place; HTTP auth and packaging are next. See [Roadmap](#roadmap).
+> **Status: early development (0.x).** Expect breaking changes between minor versions. See [Roadmap](#roadmap).
 
 ## Safety model
 
@@ -41,13 +41,18 @@ All settings come from environment variables.
 | --- | --- | --- |
 | `VCENTER_HOST` | (required) | vCenter host name or IP |
 | `VCENTER_USER` | (required) | e.g. `svc-mcp@vsphere.local` |
-| `VCENTER_PASSWORD` | (required) | password for that user |
+| `VCENTER_PASSWORD` | (required*) | password for that user |
+| `VCENTER_PASSWORD_FILE` | (none) | *or* a file holding the password (Docker/systemd secrets); used when `VCENTER_PASSWORD` is unset |
 | `VCENTER_PORT` | `443` | HTTPS port |
 | `VCENTER_VERIFY_SSL` | `true` | `false` accepts any certificate (lab shortcut, logs a warning) |
 | `VCENTER_CA_BUNDLE` | (none) | path to a PEM file with your vCenter root CA |
 | `VCENTER_MCP_MODE` | `read-only` | `read-only` or `read-write` |
 | `VCENTER_TIMEOUT` | `60` | seconds before a vCenter call times out |
 | `VCENTER_TASK_TIMEOUT` | `600` | seconds a write tool waits for its vCenter task; after that it returns the task ID to check with `get_task` |
+| `VCENTER_MCP_HTTP_HOST` | `127.0.0.1` | HTTP mode: address to listen on |
+| `VCENTER_MCP_HTTP_PORT` | `8000` | HTTP mode: port |
+| `VCENTER_MCP_HTTP_TOKEN` | (none) | HTTP mode: clients must send `Authorization: Bearer <token>` |
+| `VCENTER_MCP_HTTP_TOKEN_FILE` | (none) | HTTP mode: *or* a file holding the token |
 
 ### Recommended practices (not enforced)
 
@@ -58,6 +63,12 @@ All settings come from environment variables.
   `https://<vcenter>/certs/download.zip`, unzip it, and point `VCENTER_CA_BUNDLE` at the `.0`/`.crt`
   file (as PEM). `VCENTER_VERIFY_SSL=false` works, but lets anyone on the network path capture your
   credentials.
+* **Suggested privileges for a custom role.** Read-only mode needs only the built-in *Read-only*
+  role. For read-write, start from *Read-only* and add what you want the agent to do, for example
+  *Virtual machine > Interaction* (power, console), *Snapshot management*, *Configuration*,
+  *Inventory*, *Provisioning* (clone, templates), *Resource > Migrate*, *Host > Configuration >
+  Maintenance / Network configuration*, and *vSphere Tagging*. Anything you leave out simply fails
+  with a clear permission error.
 * **Don't put the password in a file you commit.** Your MCP client's config usually lives outside
   any repo; keep it that way.
 
@@ -94,14 +105,54 @@ Most clients (Claude Desktop, Claude Code, and others) start the server for you.
 
 With Claude Code: `claude mcp add vcenter -e VCENTER_HOST=... -e VCENTER_USER=... -e VCENTER_PASSWORD=... -- vmware-vcenter-mcp`
 
-## Run over HTTP
+## Run as an HTTP service (Linux VM, Docker)
+
+Instead of letting each client start its own copy over stdio, you can run one long-lived server and
+point clients at `http://<host>:8000/mcp` (MCP streamable HTTP).
 
 ```bash
-vmware-vcenter-mcp --transport streamable-http --host 127.0.0.1 --port 8000
+export VCENTER_MCP_HTTP_TOKEN=$(openssl rand -hex 32)   # share this with your MCP clients
+vmware-vcenter-mcp --transport streamable-http --host 0.0.0.0 --port 8000
 ```
 
-HTTP authentication isn't built yet (roadmap step 4), so keep it bound to localhost or a trusted
-network for now.
+* With a token set, every request except `GET /healthz` needs `Authorization: Bearer <token>`.
+* Without a token the server still starts (homelab), but logs a warning: anyone who can reach the
+  port can use your vCenter credentials. Keep it on `127.0.0.1` in that case.
+* The server speaks plain HTTP. **Recommended:** put it behind a TLS reverse proxy (Caddy, nginx,
+  Traefik) if traffic leaves the machine, so the token isn't sent in clear text.
+
+Client config (Claude Code):
+
+```bash
+claude mcp add --transport http vcenter http://mcp-vm.lab.local:8000/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+### systemd
+
+```bash
+sudo useradd --system --home /opt/vmware-vcenter-mcp --shell /usr/sbin/nologin vcenter-mcp
+sudo uv tool install --tool-dir /opt/vmware-vcenter-mcp/tools --tool-bin-dir /usr/local/bin \
+  git+https://github.com/eric-lambert/vmware-vcenter-mcp
+# systemd reads the env file as root, so it can stay root-only
+sudo install -D -m 600 deploy/vcenter.env.example /etc/vmware-vcenter-mcp/vcenter.env
+sudoedit /etc/vmware-vcenter-mcp/vcenter.env
+sudo cp deploy/vmware-vcenter-mcp.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now vmware-vcenter-mcp
+journalctl -u vmware-vcenter-mcp -f
+```
+
+### Docker
+
+```bash
+docker build -t vmware-vcenter-mcp .
+cp deploy/vcenter.env.example vcenter.env && chmod 600 vcenter.env   # then edit it
+docker run -d --name vcenter-mcp --restart unless-stopped -p 8000:8000 --env-file vcenter.env vmware-vcenter-mcp
+```
+
+The image runs as a non-root user, listens on `0.0.0.0:8000` inside the container, and has a health
+check on `/healthz`. To keep the password out of the env file, mount it as a file and set
+`VCENTER_PASSWORD_FILE` (same for `VCENTER_MCP_HTTP_TOKEN_FILE`).
 
 ## Tools
 
@@ -209,7 +260,16 @@ Destructive tools must take `confirm: bool = False` (registration fails otherwis
    host details, tasks, events, alarms, performance, tags. *(done)*
 3. **Write tools**: power, snapshots, clone/deploy from template, reconfigure, vMotion, maintenance
    mode, standard-switch port groups, tag assignment. *(done)*
-4. **Publish**: HTTP with token auth, systemd unit and Dockerfile, PyPI release.
+4. **Publish**: HTTP with token auth, systemd unit and Dockerfile, PyPI release workflow. *(done;
+   first PyPI release when the repository goes public)*
+
+## Releasing (maintainers)
+
+1. One-time: on PyPI, add a [trusted publisher](https://docs.pypi.org/trusted-publishers/) for this
+   repository, workflow `release.yml`, environment `pypi`. Create the `pypi` environment in the
+   GitHub repository settings.
+2. Bump `version` in `pyproject.toml`, merge, then tag: `git tag v0.1.0 && git push origin v0.1.0`.
+   The workflow checks the tag matches the version, builds, and publishes.
 
 ## License
 

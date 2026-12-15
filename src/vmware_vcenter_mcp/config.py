@@ -60,9 +60,20 @@ class Settings(BaseModel):
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
         env = dict(os.environ if env is None else env)
+        if not env.get("VCENTER_PASSWORD") and env.get("VCENTER_PASSWORD_FILE"):
+            # For Docker secrets and systemd credentials: keep the password out of the environment.
+            try:
+                env["VCENTER_PASSWORD"] = (
+                    Path(env["VCENTER_PASSWORD_FILE"]).read_text(encoding="utf-8").strip()
+                )
+            except OSError as exc:
+                raise ConfigError(f"Can't read VCENTER_PASSWORD_FILE: {exc}") from exc
         missing = [k for k in ("VCENTER_HOST", "VCENTER_USER", "VCENTER_PASSWORD") if not env.get(k)]
         if missing:
-            raise ConfigError(f"Missing required environment variable(s): {', '.join(missing)}")
+            raise ConfigError(
+                f"Missing required environment variable(s): {', '.join(missing)}"
+                + (" (or VCENTER_PASSWORD_FILE)" if "VCENTER_PASSWORD" in missing else "")
+            )
         try:
             settings = cls(
                 host=env["VCENTER_HOST"],

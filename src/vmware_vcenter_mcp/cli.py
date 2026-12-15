@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 
 from . import __version__
@@ -22,8 +23,17 @@ def main(argv: list[str] | None = None) -> None:
         default="stdio",
         help="stdio (default) for a local agent; streamable-http to serve over HTTP",
     )
-    parser.add_argument("--host", default="127.0.0.1", help="HTTP bind address (streamable-http only)")
-    parser.add_argument("--port", type=int, default=8000, help="HTTP port (streamable-http only)")
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("VCENTER_MCP_HTTP_HOST", "127.0.0.1"),
+        help="HTTP bind address (streamable-http only; default 127.0.0.1, use 0.0.0.0 for all interfaces)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("VCENTER_MCP_HTTP_PORT", "8000")),
+        help="HTTP port (streamable-http only; default 8000)",
+    )
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     parser.add_argument(
         "--self-test",
@@ -37,6 +47,9 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(
         level=args.log_level, stream=sys.stderr, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    # One line per vCenter REST call is noise unless you're debugging.
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.DEBUG if args.log_level == "DEBUG" else logging.WARNING)
 
     try:
         settings = Settings.from_env()
@@ -55,10 +68,20 @@ def main(argv: list[str] | None = None) -> None:
     if args.transport == "stdio":
         server.run("stdio")
     else:
-        if args.host not in ("127.0.0.1", "localhost", "::1"):
-            logging.getLogger(__name__).warning(
-                "Serving on %s without authentication. HTTP auth is not built yet; keep this on a "
-                "trusted network.",
-                args.host,
-            )
-        server.run("streamable-http", host=args.host, port=args.port)
+        from .http import serve_http
+
+        serve_http(server, args.host, args.port, _http_token(), args.log_level)
+
+
+def _http_token() -> str | None:
+    """VCENTER_MCP_HTTP_TOKEN, or the contents of the file named by VCENTER_MCP_HTTP_TOKEN_FILE."""
+    token = os.environ.get("VCENTER_MCP_HTTP_TOKEN")
+    path = os.environ.get("VCENTER_MCP_HTTP_TOKEN_FILE")
+    if not token and path:
+        try:
+            with open(path, encoding="utf-8") as f:
+                token = f.read().strip()
+        except OSError as exc:
+            print(f"vmware-vcenter-mcp: can't read VCENTER_MCP_HTTP_TOKEN_FILE: {exc}", file=sys.stderr)
+            sys.exit(2)
+    return token or None

@@ -40,3 +40,16 @@ def test_bad_values(key, value):
 def test_insecure_warns(caplog):
     Settings.from_env({**BASE, "VCENTER_VERIFY_SSL": "false"})
     assert "verification is OFF" in caplog.text
+
+
+def test_password_from_file(tmp_path):
+    secret = tmp_path / "pw"
+    secret.write_text("from-file\n")
+    env = {"VCENTER_HOST": "x", "VCENTER_USER": "u", "VCENTER_PASSWORD_FILE": str(secret)}
+    assert Settings.from_env(env).password.get_secret_value() == "from-file"
+
+
+def test_password_file_missing(tmp_path):
+    env = {"VCENTER_HOST": "x", "VCENTER_USER": "u", "VCENTER_PASSWORD_FILE": str(tmp_path / "nope")}
+    with pytest.raises(ConfigError, match="VCENTER_PASSWORD_FILE"):
+        Settings.from_env(env)
