@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from ..connection import VCenter
 from ..safety import ToolRegistrar
-from . import system, tags
+from . import activity, hosts, inventory, system, tags, vms
 
-MODULES = (system, tags)
+MODULES = (system, inventory, vms, hosts, activity, tags)
 
 
 def register_all(tool: ToolRegistrar, vc: VCenter) -> None:

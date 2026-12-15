@@ -7,8 +7,7 @@ of the vSphere API, and the vSphere REST API only where pyVmomi can't help (tags
 It is built for homelabs first. Best practices are recommended in the logs and in this README, but
 never enforced.
 
-> **Status: early development.** Step 1 (foundation) is in place. Inventory, read and write tools
-> are coming next. See [Roadmap](#roadmap).
+> **Status: early development.** Read tools are in place; write tools are next. See [Roadmap](#roadmap).
 
 ## Safety model
 
@@ -95,10 +94,35 @@ network for now.
 
 ## Tools
 
-| Tool | Access | What it does |
-| --- | --- | --- |
-| `get_vcenter_info` | read | vCenter version/build, logged-in user, and the server's mode |
-| `list_tag_categories` | read | tag categories (REST API) |
+All tools take objects by **name or managed object ID** (`vm-42`, `host-12`, `domain-c8`). If a name
+matches several objects, the tool says so and lists their IDs.
+
+### Read tools (always available)
+
+| Tool | What it does |
+| --- | --- |
+| `get_vcenter_info` | vCenter version/build, logged-in user, and the server's mode |
+| `list_datacenters` | datacenters |
+| `list_clusters` | clusters with host count, capacity, HA and DRS state |
+| `get_cluster` | one cluster: hosts, usage, HA and DRS settings |
+| `list_hosts` | hosts with state, maintenance mode, version, CPU/memory use, VM count |
+| `get_host` | one host: hardware, use, datastores, networks, VMs |
+| `get_host_networking` | a host's standard vSwitches, port groups and VLANs, physical NICs, VMkernel adapters |
+| `list_vms` | VMs, filterable by name, cluster, host and power state |
+| `list_templates` | VM templates |
+| `get_vm` | one VM: hardware, disks, NICs, guest OS and IPs, Tools, host, snapshots, usage |
+| `list_vm_snapshots` | a VM's snapshot tree, flattened, with the current one marked |
+| `list_datastores` | datastores with type, capacity and free space |
+| `list_networks` | standard and distributed port groups |
+| `list_resource_pools` | resource pools with reservations, limits and shares |
+| `list_recent_tasks` | recent tasks, optionally for one object |
+| `list_events` | events, optionally for one object, time window, or warnings/errors only |
+| `list_triggered_alarms` | alarms currently triggered |
+| `get_performance` | real-time CPU, memory, disk and network stats for a VM or host |
+| `list_tag_categories` | tag categories (REST API) |
+| `list_tags` | tags, optionally in one category (REST API) |
+| `get_object_tags` | tags on one object (REST API) |
+| `list_tagged_objects` | objects carrying a tag (REST API) |
 
 ## Development
 
@@ -134,7 +158,7 @@ Destructive tools must take `confirm: bool = False` (registration fails otherwis
 
 1. **Foundation**: packaging, connection layer, read-only mode and confirmations, stdio, vcsim tests. *(done)*
 2. **Read tools**: inventory (datacenters, clusters, hosts, VMs, datastores, port groups), VM and
-   host details, tasks, events, alarms, performance, tags.
+   host details, tasks, events, alarms, performance, tags. *(done)*
 3. **Write tools**: power, snapshots, clone/deploy from template, reconfigure, vMotion, maintenance
    mode, standard-switch port groups, tag assignment.
 4. **Publish**: HTTP with token auth, systemd unit and Dockerfile, PyPI release.
