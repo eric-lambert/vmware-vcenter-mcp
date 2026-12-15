@@ -8,7 +8,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from ..connection import VCenter
 from ..inventory import REST_TYPES, VIM_TYPES, ObjectType, find
-from ..safety import Access, ToolRegistrar
+from ..safety import Access, ToolRegistrar, require_confirmation
 
 _VIM_BY_REST = {v: k for k, v in REST_TYPES.items()}
 
@@ -81,6 +81,127 @@ def register(tool: ToolRegistrar, vc: VCenter) -> None:
                     name = None
             objects.append({"type": kind or ref.get("type"), "id": ref.get("id"), "name": name})
         return {"tag": t["name"], "tag_id": t["id"], "objects": objects}
+
+    @tool(Access.WRITE, title="Create tag category")
+    def create_tag_category(
+        name: str,
+        multiple_tags_per_object: bool = False,
+        object_types: list[ObjectType] | None = None,
+        description: str = "",
+    ) -> dict[str, Any]:
+        """Create a tag category.
+
+        Args:
+            name: category name.
+            multiple_tags_per_object: allow several tags of this category on one object (default: one).
+            object_types: object types it can be attached to (e.g. ["vm", "host"]); default: all.
+            description: optional description.
+        """
+        cat_id = vc.rest(
+            "POST",
+            "/api/cis/tagging/category",
+            json={
+                "name": name,
+                "description": description,
+                "cardinality": "MULTIPLE" if multiple_tags_per_object else "SINGLE",
+                "associable_types": [REST_TYPES[t] for t in object_types or []],
+            },
+        )
+        return {"category": name, "id": cat_id}
+
+    @tool(Access.WRITE, title="Create tag")
+    def create_tag(name: str, category: str, description: str = "") -> dict[str, Any]:
+        """Create a tag in a category.
+
+        Args:
+            name: tag name.
+            category: category name or ID.
+            description: optional description.
+        """
+        cat = find_category(vc, category)
+        tag_id = vc.rest(
+            "POST",
+            "/api/cis/tagging/tag",
+            json={"name": name, "description": description, "category_id": cat["id"]},
+        )
+        return {"tag": name, "category": cat["name"], "id": tag_id}
+
+    @tool(Access.WRITE, title="Attach tag", idempotent=True)
+    def attach_tag(
+        tag: str, object_type: ObjectType, name: str, category: str | None = None
+    ) -> dict[str, Any]:
+        """Attach a tag to an object.
+
+        Args:
+            tag: tag name or ID.
+            object_type: vm, host, cluster, datacenter, datastore, network, resource_pool or folder.
+            name: name or ID of the object.
+            category: the tag's category, needed only if the tag name exists in several categories.
+        """
+        t = find_tag(vc, tag, category)
+        obj = find(vc, object_type, name)
+        vc.rest(
+            "POST",
+            f"/api/cis/tagging/tag-association/{t['id']}",
+            params={"action": "attach"},
+            json={"object_id": {"id": obj._moId, "type": REST_TYPES[object_type]}},
+        )
+        return {"tag": t["name"], "attached_to": obj.name, "id": obj._moId}
+
+    @tool(Access.WRITE, title="Detach tag", idempotent=True)
+    def detach_tag(
+        tag: str, object_type: ObjectType, name: str, category: str | None = None
+    ) -> dict[str, Any]:
+        """Remove a tag from an object.
+
+        Args:
+            tag: tag name or ID.
+            object_type: object type, as for attach_tag.
+            name: name or ID of the object.
+            category: the tag's category, if the tag name is ambiguous.
+        """
+        t = find_tag(vc, tag, category)
+        obj = find(vc, object_type, name)
+        vc.rest(
+            "POST",
+            f"/api/cis/tagging/tag-association/{t['id']}",
+            params={"action": "detach"},
+            json={"object_id": {"id": obj._moId, "type": REST_TYPES[object_type]}},
+        )
+        return {"tag": t["name"], "detached_from": obj.name, "id": obj._moId}
+
+    @tool(Access.DESTRUCTIVE, title="Delete tag")
+    def delete_tag(tag: str, category: str | None = None, confirm: bool = False) -> dict[str, Any]:
+        """Delete a tag. It is removed from every object that carries it.
+
+        Args:
+            tag: tag name or ID.
+            category: the tag's category, if the tag name is ambiguous.
+            confirm: must be true to actually do it.
+        """
+        t = find_tag(vc, tag, category)
+        refs = vc.rest(
+            "POST", f"/api/cis/tagging/tag-association/{t['id']}", params={"action": "list-attached-objects"}
+        )
+        require_confirmation(
+            confirm, f"delete tag {t['name']!r}, removing it from {len(refs or [])} object(s)"
+        )
+        vc.rest("DELETE", f"/api/cis/tagging/tag/{t['id']}")
+        return {"deleted_tag": t["name"], "id": t["id"]}
+
+    @tool(Access.DESTRUCTIVE, title="Delete tag category")
+    def delete_tag_category(category: str, confirm: bool = False) -> dict[str, Any]:
+        """Delete a tag category with all of its tags, removing them from every object.
+
+        Args:
+            category: category name or ID.
+            confirm: must be true to actually do it.
+        """
+        cat = find_category(vc, category)
+        count = sum(1 for t in tags(vc) if t.get("category_id") == cat["id"])
+        require_confirmation(confirm, f"delete tag category {cat['name']!r} and its {count} tag(s)")
+        vc.rest("DELETE", f"/api/cis/tagging/category/{cat['id']}")
+        return {"deleted_category": cat["name"], "id": cat["id"]}
 
 
 def categories(vc: VCenter) -> list[dict[str, Any]]:

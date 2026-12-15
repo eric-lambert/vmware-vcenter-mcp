@@ -50,6 +50,35 @@ class FakeVCenterApi:
             return httpx.Response(401, json={"error_type": "UNAUTHENTICATED"})
         path = request.url.path
         action = request.url.params.get("action")
+        body = json.loads(request.content) if request.content else {}
+        if request.method == "POST" and path == "/api/cis/tagging/category":
+            new_id = f"cat-{len(self.categories) + 1}"
+            self.categories[new_id] = {"id": new_id, **body}
+            return httpx.Response(201, json=new_id)
+        if request.method == "POST" and path == "/api/cis/tagging/tag":
+            new_id = f"tag-{len(self.tags) + 1}"
+            self.tags[new_id] = {"id": new_id, **body}
+            return httpx.Response(201, json=new_id)
+        if request.method == "DELETE" and path.startswith("/api/cis/tagging/tag/"):
+            tag_id = path.rsplit("/", 1)[1]
+            self.tags.pop(tag_id)
+            for tags in self.attached.values():
+                if tag_id in tags:
+                    tags.remove(tag_id)
+            return httpx.Response(204)
+        if request.method == "DELETE" and path.startswith("/api/cis/tagging/category/"):
+            cat_id = path.rsplit("/", 1)[1]
+            self.categories.pop(cat_id)
+            self.tags = {k: v for k, v in self.tags.items() if v["category_id"] != cat_id}
+            return httpx.Response(204)
+        if path.startswith("/api/cis/tagging/tag-association/") and action in ("attach", "detach"):
+            tag_id = path.rsplit("/", 1)[1]
+            tags = self.attached.setdefault(body["object_id"]["id"], [])
+            if action == "attach" and tag_id not in tags:
+                tags.append(tag_id)
+            if action == "detach" and tag_id in tags:
+                tags.remove(tag_id)
+            return httpx.Response(204)
         if path == "/api/cis/tagging/tag":
             return httpx.Response(200, json=list(self.tags))
         if path.startswith("/api/cis/tagging/tag/"):
@@ -151,3 +180,42 @@ async def test_object_tags_and_tagged_objects():
             assert not r.is_error, r.content
             data = json.loads(r.content[0].text)
             assert data["objects"] == [{"type": "vm", "id": "vm-42", "name": "web01"}]
+
+
+async def test_tag_write_tools():
+    api = FakeVCenterApi()
+    vc = make_vc(api, VCENTER_MCP_MODE="read-write")
+    server, _, _ = build_server(vc.settings, vc)
+    fake_vm = mock.Mock(_moId="vm-7")
+    fake_vm.name = "db01"
+    with mock.patch("vmware_vcenter_mcp.tools.tags.find", return_value=fake_vm):
+        async with Client(server) as c:
+
+            async def ok(tool, **args):
+                r = await c.call_tool(tool, args)
+                assert not r.is_error, r.content
+                return json.loads(r.content[0].text)
+
+            cat = await ok(
+                "create_tag_category", name="tier", object_types=["vm"], multiple_tags_per_object=False
+            )
+            assert api.categories[cat["id"]]["associable_types"] == ["VirtualMachine"]
+            assert api.categories[cat["id"]]["cardinality"] == "SINGLE"
+            tag = await ok("create_tag", name="gold", category="tier")
+            assert api.tags[tag["id"]]["category_id"] == cat["id"]
+
+            await ok("attach_tag", tag="gold", object_type="vm", name="db01")
+            assert api.attached["vm-7"] == [tag["id"]]
+            await ok("detach_tag", tag="gold", object_type="vm", name="db01")
+            assert api.attached["vm-7"] == []
+
+            r = await c.call_tool("delete_tag", {"tag": "gold"})
+            assert r.is_error and "Confirmation required" in r.content[0].text
+            assert tag["id"] in api.tags
+            await ok("delete_tag", tag="gold", confirm=True)
+            assert tag["id"] not in api.tags
+
+            r = await c.call_tool("delete_tag_category", {"category": "tier"})
+            assert r.is_error and "delete tag category 'tier'" in r.content[0].text
+            await ok("delete_tag_category", category="tier", confirm=True)
+            assert cat["id"] not in api.categories

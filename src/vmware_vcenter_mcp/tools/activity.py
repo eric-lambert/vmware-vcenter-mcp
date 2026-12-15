@@ -11,6 +11,7 @@ from pyVmomi import vim
 from ..connection import VCenter
 from ..inventory import ObjectType, fetch, find, iso
 from ..safety import Access, ToolRegistrar
+from ..tasks import task_info
 
 PerfObjectType = Literal["vm", "host"]
 
@@ -61,6 +62,16 @@ def register(tool: ToolRegistrar, vc: VCenter) -> None:
             infos = [t.info for t in tm.recentTask]
         infos = sorted(infos, key=lambda i: i.queueTime or i.startTime, reverse=True)[:limit]
         return {"tasks": [task_summary(i) for i in infos]}
+
+    @tool(Access.READ, title="Get task status")
+    def get_task(task_id: str) -> dict[str, Any]:
+        """Check on one vCenter task by ID (e.g. task-123), such as a long clone or migration that
+        a write tool handed back while it was still running.
+
+        Args:
+            task_id: the task ID.
+        """
+        return task_info(vc, task_id)
 
     @tool(Access.READ, title="List events")
     def list_events(

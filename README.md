@@ -7,7 +7,7 @@ of the vSphere API, and the vSphere REST API only where pyVmomi can't help (tags
 It is built for homelabs first. Best practices are recommended in the logs and in this README, but
 never enforced.
 
-> **Status: early development.** Read tools are in place; write tools are next. See [Roadmap](#roadmap).
+> **Status: early development.** Read and write tools are in place; HTTP auth and packaging are next. See [Roadmap](#roadmap).
 
 ## Safety model
 
@@ -47,6 +47,7 @@ All settings come from environment variables.
 | `VCENTER_CA_BUNDLE` | (none) | path to a PEM file with your vCenter root CA |
 | `VCENTER_MCP_MODE` | `read-only` | `read-only` or `read-write` |
 | `VCENTER_TIMEOUT` | `60` | seconds before a vCenter call times out |
+| `VCENTER_TASK_TIMEOUT` | `600` | seconds a write tool waits for its vCenter task; after that it returns the task ID to check with `get_task` |
 
 ### Recommended practices (not enforced)
 
@@ -133,6 +134,43 @@ matches several objects, the tool says so and lists their IDs.
 | `list_tags` | tags, optionally in one category (REST API) |
 | `get_object_tags` | tags on one object (REST API) |
 | `list_tagged_objects` | objects carrying a tag (REST API) |
+| `get_task` | status of one vCenter task, e.g. a long clone a write tool handed back |
+
+### Write tools (read-write mode only)
+
+| Tool | What it does |
+| --- | --- |
+| `power_on_vm` | power on a VM |
+| `create_vm_snapshot` | take a snapshot (optionally with memory or quiesced) |
+| `clone_vm` | clone a VM, or deploy a new VM from a template, with optional guest customization |
+| `rename_vm` | rename a VM or template |
+| `convert_vm_to_template` / `convert_template_to_vm` | switch between VM and template |
+| `migrate_vm` | vMotion and/or Storage vMotion to another host, cluster, datastore or pool |
+| `reconfigure_vm` | change CPU count, cores per socket, memory, notes |
+| `add_vm_disk` / `extend_vm_disk` | add a disk, or grow one |
+| `add_vm_nic` | add a network adapter on a port group |
+| `exit_maintenance_mode` | take a host out of maintenance mode |
+| `add_port_group` | add a standard port group with a VLAN, on one host or every host in a cluster |
+| `create_tag_category` / `create_tag` | create tag categories and tags |
+| `attach_tag` / `detach_tag` | tag or untag an object |
+
+### Destructive tools (read-write mode, and only with `confirm=true`)
+
+Called without `confirm=true`, these change nothing and describe what they would do.
+
+| Tool | What it does |
+| --- | --- |
+| `power_off_vm` | clean guest shutdown, or hard power off with `graceful=false` |
+| `restart_vm` | guest reboot, or hard reset with `graceful=false` |
+| `suspend_vm` | suspend a running VM |
+| `revert_vm_snapshot` | go back to a snapshot, losing later changes |
+| `delete_vm_snapshot` / `delete_all_vm_snapshots` | remove snapshots |
+| `delete_vm` | delete a powered-off VM or template and its files |
+| `remove_vm_disk` | detach a disk, optionally deleting its file |
+| `set_vm_nic_network` / `remove_vm_nic` | move a network adapter to another port group, or remove it |
+| `enter_maintenance_mode` | put a host in maintenance mode (DRS migrates its VMs) |
+| `set_port_group_vlan` / `remove_port_group` | change a standard port group's VLAN, or remove it |
+| `delete_tag` / `delete_tag_category` | delete tags or categories |
 
 ## Development
 
@@ -170,7 +208,7 @@ Destructive tools must take `confirm: bool = False` (registration fails otherwis
 2. **Read tools**: inventory (datacenters, clusters, hosts, VMs, datastores, port groups), VM and
    host details, tasks, events, alarms, performance, tags. *(done)*
 3. **Write tools**: power, snapshots, clone/deploy from template, reconfigure, vMotion, maintenance
-   mode, standard-switch port groups, tag assignment.
+   mode, standard-switch port groups, tag assignment. *(done)*
 4. **Publish**: HTTP with token auth, systemd unit and Dockerfile, PyPI release.
 
 ## License

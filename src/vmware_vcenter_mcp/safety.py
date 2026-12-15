@@ -72,9 +72,26 @@ def translate_errors[F: Callable[..., Any]](fn: F) -> F:
         except VCenterError as exc:
             raise ToolError(str(exc)) from exc
         except vmodl.MethodFault as exc:
-            raise ToolError(f"vCenter fault {type(exc).__name__}: {exc.msg or exc}") from exc
+            raise ToolError(describe_fault(exc)) from exc
 
     return wrapper  # type: ignore[return-value]
+
+
+def describe_fault(exc: vmodl.MethodFault) -> str:
+    """A one-line description of a vSphere fault, even when vCenter sent no message."""
+    name = type(exc).__name__.rsplit(".", 1)[-1]
+    msg = exc.msg or "; ".join(m.message for m in exc.faultMessage or [] if getattr(m, "message", None))
+    details = []
+    for attr in ("name", "object", "property", "reason", "invalidProperty"):
+        value = getattr(exc, attr, None)
+        if value:
+            details.append(f"{attr}={getattr(value, '_moId', value)}")
+    text = f"vCenter fault {name}"
+    if msg:
+        text += f": {msg}"
+    if details:
+        text += f" ({', '.join(details)})"
+    return text
 
 
 class ToolRegistrar:

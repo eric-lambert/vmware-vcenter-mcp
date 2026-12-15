@@ -42,6 +42,7 @@ class Settings(BaseModel):
     ca_bundle: Path | None = None
     mode: Mode = Mode.READ_ONLY
     timeout: float = 60.0
+    task_timeout: float = 600.0
 
     @field_validator("host")
     @classmethod
@@ -72,6 +73,7 @@ class Settings(BaseModel):
                 ca_bundle=Path(env["VCENTER_CA_BUNDLE"]) if env.get("VCENTER_CA_BUNDLE") else None,
                 mode=_parse_mode(env.get("VCENTER_MCP_MODE", Mode.READ_ONLY.value)),
                 timeout=float(env.get("VCENTER_TIMEOUT", "60")),
+                task_timeout=float(env.get("VCENTER_TASK_TIMEOUT", "600")),
             )
         except ValueError as exc:
             raise ConfigError(str(exc)) from exc
