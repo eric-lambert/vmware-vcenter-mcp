@@ -22,6 +22,7 @@ dependencies = [
     "pyvmomi>=8.0.3",
     "httpx>=0.27",
     "pydantic>=2.7",
+    "uvicorn>=0.30",
 ]
 
 [project.urls]

@@ -1,0 +1,38 @@
+# systemd unit for running vmware-vcenter-mcp on a Linux VM.
+#
+#   sudo useradd --system --home /opt/vmware-vcenter-mcp --shell /usr/sbin/nologin vcenter-mcp
+#   sudo uv tool install --tool-dir /opt/vmware-vcenter-mcp/tools --tool-bin-dir /usr/local/bin \
+#     git+https://github.com/eric-lambert/vmware-vcenter-mcp   # or: vmware-vcenter-mcp, once on PyPI
+#   sudo install -D -m 600 vcenter.env   # root-only; systemd reads it before dropping privileges /etc/vmware-vcenter-mcp/vcenter.env
+#   sudo cp vmware-vcenter-mcp.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now vmware-vcenter-mcp
+#   journalctl -u vmware-vcenter-mcp -f
+
+[Unit]
+Description=MCP server for VMware vCenter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=vcenter-mcp
+EnvironmentFile=/etc/vmware-vcenter-mcp/vcenter.env
+ExecStart=/usr/local/bin/vmware-vcenter-mcp --transport streamable-http --host 0.0.0.0 --port 8000
+Restart=on-failure
+RestartSec=5
+
+# Hardening: the server only needs the network.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+ReadOnlyPaths=/etc/vmware-vcenter-mcp
+
+[Install]
+WantedBy=multi-user.target
